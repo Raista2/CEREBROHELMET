@@ -1,0 +1,66 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Device {
+  id         String    @id @default(cuid())
+  deviceId   String    @unique
+  name       String?
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime?
+  lastRssi   Int?
+  lastSnr    Float?
+  readings   Reading[]
+  alerts     Alert[]
+
+  @@index([deviceId])
+}
+
+model Reading {
+  id          String   @id @default(cuid())
+  deviceId    String
+  device      Device   @relation(fields: [deviceId], references: [deviceId], onDelete: Cascade)
+  spo2        Float?
+  heartRate   Int?
+  o2Env       Float?
+  co2         Int?
+  temperature Float?
+  humidity    Float?
+  latitude    Float?
+  longitude   Float?
+  rssi        Int?
+  snr         Float?
+  packetId    Float? // uint32 sequence, including values above signed Int range
+  fingerDetected Boolean?
+  o2Millivolts Float?
+  mqVoltage   Float?
+  gpsValid    Boolean @default(false)
+  locationMode String @default("NONE")
+  altitude    Float?
+  satellites  Int?
+  peers       Json?
+  receivedAt  DateTime @default(now())
+  recordedAt  DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([deviceId, recordedAt])
+}
+
+model Alert {
+  id           String   @id @default(cuid())
+  deviceId     String
+  device       Device   @relation(fields: [deviceId], references: [deviceId], onDelete: Cascade)
+  type         String
+  severity     String   @default("warning")
+  message      String
+  value        Float?
+  acknowledged Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  @@index([deviceId, createdAt])
+}

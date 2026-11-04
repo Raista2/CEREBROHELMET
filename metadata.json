@@ -1,0 +1,6 @@
+{
+  "name": "ESP32 LoRa Telemetri & Monitoring Sensor",
+  "description": "Sistem monitoring IoT multi-node berbasis ESP32 dan LoRa untuk sensor vital SpO2, Heart Rate, O2 Lingkungan, CO2, Suhu, Kelembapan, dan GPS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

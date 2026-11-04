@@ -1,0 +1,14 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+.npm-cache/
+prisma/*.db*
+
+.test-data/
+prisma/backups/
