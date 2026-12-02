@@ -57,7 +57,7 @@ export function getCo2Status(val: number | null | undefined): { label: string; c
 
 export function getO2Status(val: number | null | undefined): { label: string; color: string; bg: string } {
   if (val == null) return { label: 'N/A', color: 'text-muted', bg: 'bg-panel border-line text-muted' };
-  if (val < 19.5) {
+  if (val <= 19.5) {
     return { label: 'Kritis', color: 'text-danger', bg: 'bg-danger/20 border-danger/40 text-danger' };
   }
   return { label: 'Optimal', color: 'text-positive', bg: 'bg-positive/20 border-positive/40 text-positive' };

@@ -1,13 +1,13 @@
 # Receiver for your current two-laptop setup
 
-- Your laptop powers/programs the complete sensor + LoRa ESP32 (code A, BLE optional).
-- Your friend's laptop powers/programs the receiver-only ESP32.
-- Your laptop runs the Rescue Monitor server.
+- Your friend's laptop powers/programs the complete sensor + LoRa ESP32: use ../sensor/sensor.ino.
+- Your laptop powers/programs the receiver-only ESP32: use gateway.ino.
+- Your laptop hosts the hotspot and runs the Rescue Monitor server.
 - The receiver ESP32 uses **its own WiFi** to send telemetry to your laptop.
   Your friend does not need a serial bridge or Node installed for this route.
 
 ```text
-Your sensor ESP --433 MHz LoRa--> Friend's receiver ESP
+Friend's sensor ESP --433 MHz LoRa--> Your receiver ESP
                                        |
                                     WiFi HTTP
                                        |
@@ -16,8 +16,8 @@ Your sensor ESP --433 MHz LoRa--> Friend's receiver ESP
 
 ## Upload
 
-Open `gateway.ino` in this folder in Arduino IDE. Flash it onto **your friend's
-receiver ESP32**, not your complete sensor board.
+Open `gateway.ino` in this folder in Arduino IDE. Flash it onto **your receiver-only ESP32**. Your friend uploads
+`../sensor/sensor.ino` onto the complete sensor board.
 
 Install:
 - ESP32 board support
@@ -55,7 +55,7 @@ does not change which band the hardware supports.
 | SCK | GPIO18 |
 | MISO | GPIO19 |
 | MOSI | GPIO23 |
-| NSS / CS | GPIO5 |
+| NSS / CS | GPIO17 |
 | RESET | GPIO14 |
 | DIO0 | GPIO2 |
 | VCC | 3.3V |
@@ -108,6 +108,31 @@ The dashboard should show **RESCUE-A** and update on each telemetry packet.
   isolation, VPN and Windows firewall.
 - N/A measurements: sensor unavailable, algorithm not valid, or no finger.
 - No GPS marker: the sender has no valid GPS fix.
+
+## Receiver diagnostics
+
+The receiver prints a heartbeat every 10 seconds:
+
+```text
+[STATUS] alive | WiFi=connected | RX=0 | JSON_OK=0 | BAD=0 | queued=0
+```
+
+Counters reset when the ESP restarts. `RX=0` means no packet event has been
+returned by the LoRa library since this boot; WiFi connectivity alone does
+not prove LoRa reception.
+
+Each received packet prints its announced length, bytes actually read,
+RSSI and SNR before JSON parsing. Invalid packets also print `[RX TEXT]`
+and `[RX HEX]`. Non-printable bytes are escaped, so embedded nulls do not
+hide the rest of a packet. Copy this entire block when diagnosing reception.
+
+Readable non-JSON text can indicate a different sender/format. Broken JSON
+or random-looking bytes can indicate corruption in the RF or SPI path, or
+unrelated traffic; an error by itself does not identify the cause. Match the
+received content/packet ID against the friend's transmitter log.
+
+The receiver SPI clock is set to 1 MHz to reduce sensitivity to jumper
+wiring. Air settings remain 433 MHz / SF7 / BW125 / CR4/5 / sync 0x12 / CRC off.
 
 ## Buffer behavior
 

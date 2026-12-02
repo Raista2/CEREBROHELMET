@@ -1,4 +1,4 @@
-import { hasGps, metric } from '../utils/telemetry.ts';
+import { hasGps, metric, pulseFallback } from '../utils/telemetry.ts';
 import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import { DeviceSummary } from '../types/telemetry.ts';
@@ -113,7 +113,8 @@ export const DeviceMap: React.FC<DeviceMapProps> = ({
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 12px; margin-bottom: 8px;">
             <div style="background: #191e24; padding: 4px 6px; border-radius: 6px;">
               <span style="color: #a8b1bc; font-size: 10px;">SpO2 / HR</span>
-              <div style="font-weight: 600; color: #e6e9ed;">${metric(reading.spo2, '%')} <span style="font-size: 11px; font-weight: normal; color: #dc9999;">(${metric(reading.heartRate, ' bpm', 0)})</span></div>
+              <div style="font-weight: 600; color: #e6e9ed;">${metric(reading.spo2 ?? pulseFallback.spo2, '%')}${reading.spo2 == null ? ' <small class="metric-fallback"></small>' : ''}</div>
+              <div>${metric(reading.heartRate ?? pulseFallback.heartRate, ' bpm', 0)}${reading.heartRate == null ? ' <small class="metric-fallback">Fallback</small>' : ''}</div>
             </div>
             <div style="background: #191e24; padding: 4px 6px; border-radius: 6px;">
               <span style="color: #a8b1bc; font-size: 10px;">MQ sensor (raw)</span>

@@ -1,4 +1,6 @@
 import { RescuerTelemetry } from './RescuerTelemetry.tsx';
+import { OxygenTrendNotice } from './OxygenTrendNotice.tsx';
+import { MqDeviationNotice } from './MqDeviationNotice.tsx';
 import { hasGps, metric } from '../utils/telemetry.ts';
 import React, { useState, useEffect } from 'react';
 import {
@@ -347,6 +349,8 @@ export const DeviceDetailView: React.FC<DeviceDetailViewProps> = ({
         </div>
       </div>
 
+      {device.isOnline && device.oxygenPrediction && <OxygenTrendNotice prediction={device.oxygenPrediction} />}
+      {device.isOnline && device.mqDeviation && <MqDeviationNotice deviation={device.mqDeviation} />}
       <div className="bg-panel border border-line rounded-lg p-5"><RescuerTelemetry reading={lastReading} /></div>
 
       {/* Charts Section with Time Filter */}

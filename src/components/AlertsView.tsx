@@ -12,6 +12,7 @@ import {
   Droplets,
   Wind,
   WifiOff,
+  TrendingDown,
 } from 'lucide-react';
 import { Alert } from '../types/telemetry.ts';
 import { formatDateTime, formatTimeRelative } from '../utils/formatters.ts';
@@ -72,6 +73,7 @@ export const AlertsView: React.FC<AlertsViewProps> = ({ onSelectDevice, onRefres
   };
 
   const getAlertIcon = (type: string) => {
+    if (type === 'O2_DECLINING') return <TrendingDown className="w-5 h-5 text-warning" />;
     if (type.includes('SPO2')) return <Droplets className="w-5 h-5 text-danger" />;
     if (type.includes('CO2')) return <Flame className="w-5 h-5 text-warning" />;
     if (type.includes('O2')) return <Wind className="w-5 h-5 text-danger" />;
@@ -196,7 +198,9 @@ export const AlertsView: React.FC<AlertsViewProps> = ({ onSelectDevice, onRefres
                             : 'bg-warning/20 text-warning border border-warning/40'
                         }`}
                       >
-                        {isCritical ? 'Bahaya Kritis' : 'Peringatan'}
+                        {alert.type === 'O2_DECLINING' ? 'Peringatan dini O2'
+                          : alert.type === 'MQ_ABOVE_BASELINE' ? 'MQ di atas baseline'
+                          : isCritical ? 'Bahaya Kritis' : 'Peringatan'}
                       </span>
 
                       <button

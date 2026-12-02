@@ -40,6 +40,27 @@ export interface Alert {
   };
 }
 
+export interface OxygenPrediction {
+  currentO2: number;
+  threshold: number;
+  slopePerMinute: number;
+  estimatedSecondsToThreshold: number;
+  projectedO2: number;
+  horizonSec: number;
+  sampleCount: number;
+  observationSpanSec: number;
+  rSquared: number;
+  latestReceivedAt: string;
+}
+
+export interface MqDeviation {
+  volts: number;
+  baselineVolts: number;
+  thresholdVolts: number;
+  durationSec: number;
+  latestReceivedAt: string;
+}
+
 export interface DeviceSummary {
   id: string;
   deviceId: string;
@@ -53,6 +74,8 @@ export interface DeviceSummary {
   unacknowledgedAlertsCount: number;
   activeAlerts: Alert[];
   lastReading?: Reading | null;
+  oxygenPrediction?: OxygenPrediction | null;
+  mqDeviation?: MqDeviation | null;
 }
 
 export interface DeviceDetail extends DeviceSummary {

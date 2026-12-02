@@ -12,7 +12,7 @@
     "lint": "tsc --noEmit",
     "db:generate": "prisma generate",
     "db:push": "prisma db push",
-    "test": "tsx scripts/test-validation.ts && tsx scripts/test-integration.ts",
+    "test": "tsx scripts/test-validation.ts && tsx scripts/test-oxygen-trend.ts && tsx scripts/test-integration.ts",
     "simulate": "tsx scripts/simulate.ts"
   },
   "dependencies": {

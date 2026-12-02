@@ -3,8 +3,9 @@ import { prisma } from '../lib/prisma.ts';
 import { IngestPayloadSchema, NormalizedReading } from '../services/validationService.ts';
 import { evaluateReadingAlerts } from '../services/alertService.ts';
 import { eventBus } from '../services/eventBus.ts';
-import { healthStatus } from '../utils/telemetry.ts';
-import { ALERT_CONFIG } from '../config/alertConfig.ts';
+import { getEnvironmentNotices } from '../services/environmentNotices.ts';
+import { healthStatus, isProximityDemo } from '../utils/telemetry.ts';
+import { ALERT_CONFIG, MQ_NOTICE_CONFIG, OXYGEN_TREND_CONFIG } from '../config/alertConfig.ts';
 
 const router = Router();
 
@@ -130,11 +131,13 @@ router.get('/devices', async (_req: Request, res: Response) => {
     const now = Date.now();
     const offlineThresholdMs = ALERT_CONFIG.offlineThresholdSec * 1000;
 
-    const formatted = devices.map((dev) => {
+    const formatted = await Promise.all(devices.map(async (dev) => {
       const lastReading = dev.readings[0] || null;
       const isOnline = dev.lastSeenAt
         ? now - new Date(dev.lastSeenAt).getTime() <= offlineThresholdMs
         : false;
+      if (!isOnline && isProximityDemo(dev.deviceId)) return null;
+      const notices = isOnline ? await getEnvironmentNotices(dev.deviceId, prisma, now) : { oxygenPrediction: null, mqDeviation: null };
 
       return {
         id: dev.id,
@@ -145,14 +148,15 @@ router.get('/devices', async (_req: Request, res: Response) => {
         lastRssi: dev.lastRssi,
         lastSnr: dev.lastSnr,
         isOnline,
-        healthStatus: healthStatus(lastReading, isOnline),
+        healthStatus: healthStatus(lastReading, isOnline, !!(notices.oxygenPrediction || notices.mqDeviation)),
+        ...notices,
         unacknowledgedAlertsCount: dev._count.alerts,
         activeAlerts: dev.alerts,
         lastReading,
       };
-    });
+    }));
 
-    res.json(formatted);
+    res.json(formatted.filter(device => device !== null));
   } catch (error: any) {
     console.error('Fetch devices error:', error);
     res.status(500).json({ error: 'Gagal mengambil data perangkat' });
@@ -189,11 +193,13 @@ router.get('/devices/:deviceId', async (req: Request, res: Response) => {
     const isOnline = device.lastSeenAt
       ? now - new Date(device.lastSeenAt).getTime() <= ALERT_CONFIG.offlineThresholdSec * 1000
       : false;
+    const notices = isOnline ? await getEnvironmentNotices(deviceId, prisma, now) : { oxygenPrediction: null, mqDeviation: null };
 
     res.json({
       ...device,
       isOnline,
-      healthStatus: healthStatus(device.readings[0], isOnline),
+      healthStatus: healthStatus(device.readings[0], isOnline, !!(notices.oxygenPrediction || notices.mqDeviation)),
+      ...notices,
       lastReading: device.readings[0] || null,
     });
   } catch (error: any) {
@@ -471,6 +477,8 @@ router.get('/status', async (_req: Request, res: Response) => {
       unackAlerts,
       sseClients: eventBus.getClientCount(),
       thresholds: ALERT_CONFIG,
+      oxygenTrend: OXYGEN_TREND_CONFIG,
+      mqNotice: MQ_NOTICE_CONFIG,
       ingestEndpoint: '/api/ingest',
       timestamp: new Date().toISOString(),
     });

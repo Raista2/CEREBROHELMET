@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { ArrowRight, Check, Copy, MapPin } from 'lucide-react';
 import { RescuerTelemetry } from './RescuerTelemetry.tsx';
+import { OxygenTrendNotice } from './OxygenTrendNotice.tsx';
+import { MqDeviationNotice } from './MqDeviationNotice.tsx';
+import { isProximityDemo } from '../utils/telemetry.ts';
 import type { DeviceSummary } from '../types/telemetry.ts';
 import { formatTimeRelative } from '../utils/formatters.ts';
 
@@ -38,6 +41,16 @@ export const RescuerHudHome: React.FC<RescuerHudHomeProps> = ({ devices, onSelec
       <button className="secondary-button" onClick={onOpenMap}><MapPin size={16} />Lihat peta</button>
     </section>
 
+    {devices.some(device => device.isOnline && (device.oxygenPrediction || device.mqDeviation)) &&
+      <section className="oxygen-trend-list" aria-label="Peringatan lingkungan">
+        {devices.filter(device => device.isOnline).map(device => <React.Fragment key={device.deviceId}>
+          {device.oxygenPrediction && <OxygenTrendNotice prediction={device.oxygenPrediction}
+            deviceName={device.name || device.deviceId} onSelect={() => onSelectDevice(device.deviceId)} />}
+          {device.mqDeviation && <MqDeviationNotice deviation={device.mqDeviation}
+            deviceName={device.name || device.deviceId} onSelect={() => onSelectDevice(device.deviceId)} />}
+        </React.Fragment>)}
+      </section>}
+
     <section className="summary-grid" aria-label="Ringkasan personel">
       {[
         { label: 'Total personel', value: devices.length, note: 'Perangkat terdaftar', tone: '' },
@@ -69,7 +82,12 @@ export const RescuerHudHome: React.FC<RescuerHudHomeProps> = ({ devices, onSelec
           const r = device.lastReading;
           const critical = device.healthStatus === 'critical' || (r?.spo2 != null && r.spo2 < 90);
           const tone = !device.isOnline ? 'neutral' : critical ? 'danger' : device.healthStatus === 'warning' ? 'warning' : 'positive';
-          const label = !device.isOnline ? 'Offline' : critical ? 'Kritis' : device.healthStatus === 'warning' ? 'Periksa sensor' : 'Normal';
+          const label = !device.isOnline ? 'Offline'
+            : isProximityDemo(device.deviceId) ? 'Demo proximity'
+            : critical ? 'Kritis'
+            : device.oxygenPrediction ? 'O2 menurun'
+            : device.mqDeviation ? 'MQ di atas baseline'
+            : device.healthStatus === 'warning' ? 'Periksa sensor' : 'Normal';
           return <article className="rescuer-card" key={device.deviceId}>
             <div className="rescuer-card-heading">
               <div className="min-w-0">

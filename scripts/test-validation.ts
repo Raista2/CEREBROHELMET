@@ -54,8 +54,16 @@ assert.equal(legacy.gpsValid, true);
 assert.equal(legacy.co2, 650);
 
 const html = renderToStaticMarkup(createElement(RescuerTelemetry, { reading: missing as any }));
+assert.ok(html.includes('98.0%'));
+assert.ok(html.includes('76 bpm'));
 assert.ok(html.includes('N/A'));
 assert.ok(!html.includes('null%'));
 assert.ok(!html.includes('-1.0'));
 assert.ok(html.includes('RESCUE-B'));
+const partial = renderToStaticMarkup(createElement(RescuerTelemetry, { reading: { ...missing, spo2: 87 } as any }));
+assert.ok(partial.includes('87.0%'));
+assert.equal(partial.match(/class="metric-fallback"/g)?.length, 1);
+const live = renderToStaticMarkup(createElement(RescuerTelemetry, { reading: normal as any }));
+assert.ok(live.includes('78 bpm'));
+assert.ok(!live.includes('class="metric-fallback"'));
 console.log('Validation, status, GPS and rendered sensor-state checks passed.');

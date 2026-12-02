@@ -1,6 +1,6 @@
 # ESP32 rescuer status dashboard
 
-Live rescuer telemetry from `ESP Code/ESP32_Integrated_BLE_Proximity.ino`.
+Live rescuer telemetry from `firmware/sensor/sensor.ino` (without BLE), or the optional BLE variant `ESP Code/ESP32_Integrated_BLE_Proximity.ino`.
 React dashboard + Express API + Prisma + a local SQLite file.
 
 ```text
@@ -138,9 +138,9 @@ or forward data to the web server.
 5. In Arduino IDE, install ESP32 board support and the gateway libraries:
    **LoRa by Sandeep Mistry** and **ArduinoJson 7.x**. WiFi/HTTPClient/SPI
    come with ESP32 board support. Upload `firmware/gateway/gateway.ino` to the receiver.
-6. Wire the gateway SX1278/RA-02: **SCK 18, MISO 19, MOSI 23, NSS/CS 5,
+6. Wire the gateway SX1278/RA-02: **SCK 18, MISO 19, MOSI 23, NSS/CS 17,
    RESET 14, DIO0 2, 3.3V and GND**. Match a 433 MHz antenna.
-7. Upload `ESP Code/ESP32_Integrated_BLE_Proximity.ino` to the sensor PCB.
+7. Upload `firmware/sensor/sensor.ino` to the complete sensor PCB for the current no-BLE test. The optional BLE version remains at `ESP Code/ESP32_Integrated_BLE_Proximity.ino`.
    Keep `NODE_ID 'A'` for the first full board. Use a different A..Z letter
    for each additional full rescuer board. Its header and
    `ESP Code/README_ESP32_BLE_Test.txt` list the sensor libraries.
@@ -213,3 +213,44 @@ The dashboard is intended for a trusted local LAN: reading, rename and alert
 acknowledgement routes have no user login. Ingestion requires the configured API key.
 No key is embedded in the browser. Destructive `POST /api/simulate/reset` is
 disabled by default and additionally requires the API key and `ENABLE_DEMO=true`.
+
+## Predictive oxygen warning
+
+The backend evaluates recent O2 readings on each ingestion and exposes an active
+`oxygenPrediction` on device list/detail responses. When a consistent decline
+is projected to reach **19.5%**, the dashboard shows **Peringatan dini O2**
+with the observed decline rate and estimated time to threshold. The same
+condition is saved as a warning alert of type `O2_DECLINING` and broadcast by SSE.
+
+Defaults live in `src/config/alertConfig.ts`:
+
+- Use a contiguous segment from the last 60 seconds, with at least 6 readings
+  spanning 25 seconds. At the normal five-second transmit interval, this takes
+  at least 25 seconds of data.
+- The latest reading must be no more than 15 seconds old. Gaps over 15 seconds
+  or missing/invalid O2 values break the usable segment. Repeated packet IDs
+  and timestamps do not count as additional evidence.
+- Latest O2 must be **above 19.5% and at most 20.5%**.
+- Require a net decline of at least 0.1 percentage points, at least 75% of
+  intervals falling, and a declining three-sample tail.
+- Fit a line using reception timestamps corrected for gateway buffer age.
+  Require R-squared >= 0.75, a decline of at least 0.05 percentage points/minute,
+  and a projected crossing within **120 seconds** of the latest reading.
+
+Example: 20.40, 20.35, 20.30, 20.25, 20.20, 20.15% at five-second intervals
+projects a crossing in approximately 65 seconds after the last reading.
+
+The notice clears automatically when the current history no longer qualifies
+(recovery, plateau, missing readings, or stale/offline data). Its historical
+alert remains in the alert list and can be acknowledged. Acknowledgement does
+not hide a currently qualifying trend notice. Warning events use a five-minute
+cooldown per device/type. A measured **O2 <= 19.5%** triggers a separate critical
+alert; the early-warning cooldown cannot suppress that escalation.
+
+This is a linear extrapolation of sensor measurements, not a validated safety
+forecast. Calibration changes, sensor drift and noisy readings affect it; the
+UI explicitly presents the prediction as an estimate conditional on the trend
+continuing. No ESP packet/firmware or database schema changes are required.
+
+`npm test` checks trend math, noise/recovery/gap handling, duplicates, freshness,
+rendered notices and the full API/SQLite alert path in an isolated database.

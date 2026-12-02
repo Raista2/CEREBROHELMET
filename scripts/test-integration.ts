@@ -99,7 +99,113 @@ try {
   const offline = await checkOfflineDevices();
   assert.ok(offline.some(a => a.deviceId === 'RESCUE-C' && a.type === 'NODE_OFFLINE'));
   assert.equal((await checkOfflineDevices()).length, 0);
-  console.log('API integration passed: auth, SQLite persistence, null readings, SSE, GPS/BLE, alerts/cooldown, rename, history, CSV, reset guard and offline detection.');
+
+  // Firmware-shaped, timestamped-by-gateway history should raise an early warning.
+  const trendPayload = [20.4, 20.35, 20.30, 20.25, 20.20, 20.15].map((o2, i) => ({
+    ...packet, src: 'P', id: i + 1, o2, gateway_age_ms: (5 - i) * 5000,
+  }));
+  const trendResult = await request('/ingest', 'POST', trendPayload);
+  assert.equal(trendResult.status, 201);
+  assert.equal((await trendResult.json()).alertsTriggered, 1);
+  let predictedDevice = await (await request('/devices/RESCUE-P')).json();
+  assert.ok(predictedDevice.oxygenPrediction);
+  assert.equal(predictedDevice.healthStatus, 'warning');
+  assert.equal(predictedDevice.oxygenPrediction.currentO2, 20.15);
+  assert.ok(predictedDevice.oxygenPrediction.estimatedSecondsToThreshold < 120);
+  const listWithPrediction = await (await request('/devices')).json();
+  assert.ok(listWithPrediction.find((d: any) => d.deviceId === 'RESCUE-P').oxygenPrediction);
+  let trendAlerts = await (await request('/alerts?deviceId=RESCUE-P')).json();
+  assert.equal(trendAlerts.filter((a: any) => a.type === 'O2_DECLINING').length, 1);
+  assert.equal(trendAlerts[0].severity, 'warning');
+
+  // A late queued reading cannot create another early warning or replace live status.
+  await request('/ingest', 'POST', { ...packet, src: 'P', id: 50, o2: 20.05, gateway_age_ms: 120000 });
+  await request('/ingest', 'POST', { ...packet, src: 'P', id: 7, o2: 20.10 });
+  trendAlerts = await (await request('/alerts?deviceId=RESCUE-P')).json();
+  assert.equal(trendAlerts.filter((a: any) => a.type === 'O2_DECLINING').length, 1, 'Trend alert cooldown');
+  assert.equal((await request('/alerts/' + trendAlerts[0].id, 'PATCH', { acknowledged: true })).status, 200);
+  predictedDevice = await (await request('/devices/RESCUE-P')).json();
+  assert.ok(predictedDevice.oxygenPrediction, 'Acknowledging history does not hide an active forecast');
+
+  // Recovery removes the active notice but preserves the event in alert history.
+  await request('/ingest', 'POST', { ...packet, src: 'P', id: 8, o2: 20.4 });
+  predictedDevice = await (await request('/devices/RESCUE-P')).json();
+  assert.equal(predictedDevice.oxygenPrediction, null);
+  assert.equal(predictedDevice.healthStatus, 'normal');
+  trendAlerts = await (await request('/alerts?deviceId=RESCUE-P&acknowledged=all')).json();
+  assert.equal(trendAlerts.filter((a: any) => a.type === 'O2_DECLINING').length, 1);
+
+  // Critical alerts use a different cooldown key: an early warning cannot suppress one.
+  await request('/ingest', 'POST', { ...packet, src: 'P', id: 9, o2: 19.5 });
+  predictedDevice = await (await request('/devices/RESCUE-P')).json();
+  assert.equal(predictedDevice.oxygenPrediction, null);
+  assert.equal(predictedDevice.healthStatus, 'critical');
+  trendAlerts = await (await request('/alerts?deviceId=RESCUE-P&acknowledged=all')).json();
+  assert.equal(trendAlerts.filter((a: any) => a.type === 'O2_CRITICAL').length, 1);
+
+  // Missing fresh measurements and wholly buffered old trends cannot create forecasts.
+  await request('/ingest', 'POST', trendPayload.map(p => ({ ...p, src: 'R', o2: -1 })));
+  assert.equal((await (await request('/devices/RESCUE-R')).json()).oxygenPrediction, null);
+  await request('/ingest', 'POST', trendPayload.map(p => ({ ...p, src: 'S', gateway_age_ms: p.gateway_age_ms + 120000 })));
+  assert.equal((await (await request('/devices/RESCUE-S')).json()).oxygenPrediction, null);
+  assert.equal((await (await request('/alerts?deviceId=RESCUE-S')).json()).length, 0);
+
+  // Use the same payload as the serial-controlled LoRa proximity sketch.
+  const demoPacket = { device_id: 'DEMO-PROX-A', id: 1, gps: 0, peers: { B: 'NEAR' }, rssi: -75, snr: 8.5 };
+  const demoResult = await request('/ingest', 'POST', demoPacket);
+  assert.equal(demoResult.status, 201);
+  assert.equal((await demoResult.json()).alertsTriggered, 0);
+  const demoDetail = await (await request('/devices/DEMO-PROX-A')).json();
+  assert.equal(demoDetail.lastReading.locationMode, 'BLE');
+  assert.deepEqual(demoDetail.lastReading.peers, { B: 'NEAR' });
+  assert.equal(demoDetail.lastReading.spo2, null);
+  assert.equal(demoDetail.lastReading.heartRate, null);
+  assert.equal((await (await request('/devices/RESCUE-A')).json()).lastReading.packetId, 4);
+  assert.equal((await request('/ingest', 'POST', {
+    ...demoPacket, id: 2, peers: { B: 'LOST' },
+  })).status, 201);
+  const roster = await (await request('/devices')).json();
+  const lostDemo = roster.find((device: { deviceId: string }) => device.deviceId === 'DEMO-PROX-A');
+  assert.equal(lostDemo.lastReading.locationMode, 'NONE');
+  assert.deepEqual(lostDemo.lastReading.peers, { B: 'LOST' });
+  await prisma.device.update({
+    where: { deviceId: 'DEMO-PROX-A' },
+    data: { lastSeenAt: new Date(Date.now() - 61000) },
+  });
+  const afterDemo = await (await request('/devices')).json();
+  assert.ok(!afterDemo.some((device: { deviceId: string }) => device.deviceId === 'DEMO-PROX-A'));
+  assert.ok(!(await checkOfflineDevices()).some(alert => alert.deviceId === 'DEMO-PROX-A'));
+  const mqSamples = (src: string, values: number[], ages: number[]) =>
+    values.map((mq, i) => ({ ...packet, src, id: i + 1, mq, gateway_age_ms: ages[i] }));
+  const mqAges = [21000, 15000, 10000, 5000, 0];
+  const shortMqResult = await request('/ingest', 'POST', mqSamples('U', [0.61, 0.62, 0.63, 0.64], [15000, 10000, 5000, 0]));
+  assert.equal(shortMqResult.status, 201);
+  assert.equal((await shortMqResult.json()).alertsTriggered, 0);
+  const gappedMqResult = await request('/ingest', 'POST', mqSamples('V', [0.61, 0.62, 0.63, 0.64], [25000, 20000, 5000, 0]));
+  assert.equal(gappedMqResult.status, 201);
+  assert.equal((await gappedMqResult.json()).alertsTriggered, 0);
+  const brokenMqResult = await request('/ingest', 'POST', mqSamples('W', [0.61, 0.62, -1, 0.63, 0.64], mqAges));
+  assert.equal(brokenMqResult.status, 201);
+  assert.equal((await brokenMqResult.json()).alertsTriggered, 0);
+  const sustainedMqResult = await request('/ingest', 'POST', mqSamples('X', [0.60, 0.61, 0.62, 0.65, 0.66], mqAges));
+  assert.equal(sustainedMqResult.status, 201);
+  assert.equal((await sustainedMqResult.json()).alertsTriggered, 1);
+  let mqDevice = await (await request('/devices/RESCUE-X')).json();
+  assert.equal(mqDevice.mqDeviation.volts, 0.66);
+  assert.equal(mqDevice.mqDeviation.baselineVolts, 0.510);
+  assert.equal(mqDevice.healthStatus, 'warning');
+  const mqDevices = await (await request('/devices')).json();
+  assert.ok(mqDevices.find((device: { deviceId: string }) => device.deviceId === 'RESCUE-X').mqDeviation);
+  const repeatedHigh = await request('/ingest', 'POST', { ...packet, src: 'X', id: 6, mq: 0.71 });
+  assert.equal((await repeatedHigh.json()).alertsTriggered, 0);
+  const mqAlerts = await (await request('/alerts?deviceId=RESCUE-X')).json();
+  assert.equal(mqAlerts.length, 1);
+  assert.equal(mqAlerts[0].type, 'MQ_ABOVE_BASELINE');
+  await request('/ingest', 'POST', { ...packet, src: 'X', id: 7, mq: 0.51 });
+  mqDevice = await (await request('/devices/RESCUE-X')).json();
+  assert.equal(mqDevice.mqDeviation, null);
+  assert.equal(mqDevice.healthStatus, 'normal');
+  console.log('API integration passed, including sustained MQ, cooldown and recovery.');
 } catch (error) {
   console.error(error);
   exitCode = 1;

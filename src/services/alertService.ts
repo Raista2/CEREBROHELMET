@@ -1,7 +1,9 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma.ts';
-import { ALERT_CONFIG, AlertType, AlertSeverity } from '../config/alertConfig.ts';
+import { ALERT_CONFIG, AlertType, AlertSeverity, MQ_NOTICE_CONFIG } from '../config/alertConfig.ts';
 import { NormalizedReading } from './validationService.ts';
+import { getEnvironmentNotices } from './environmentNotices.ts';
+import { PROXIMITY_DEMO_PREFIX } from '../utils/telemetry.ts';
 
 interface AlertEvaluationResult {
   type: AlertType;
@@ -31,13 +33,32 @@ export async function evaluateReadingAlerts(reading: NormalizedReading, db: Pris
   }
 
   // 2. Ambient O2 evaluation
-  if (reading.o2Env != null && reading.o2Env < ALERT_CONFIG.o2EnvCritical) {
+  if (reading.o2Env != null && reading.o2Env <= ALERT_CONFIG.o2EnvCritical) {
     candidates.push({
       type: 'O2_CRITICAL',
       severity: 'critical',
-      message: `Konsentrasi O2 lingkungan kritis (${reading.o2Env}%) di bawah ambang batas hidup ${ALERT_CONFIG.o2EnvCritical}%. Risiko sesak napas!`,
+      message: `Konsentrasi O2 lingkungan kritis (${reading.o2Env}%) mencapai atau melewati ambang ${ALERT_CONFIG.o2EnvCritical}%.`,
       value: reading.o2Env,
     });
+  }
+
+  // Prediction uses history committed in this same transaction. Delayed
+  // backlog/retries cannot create a fresh early warning from an older sample.
+  if ((reading.o2Env != null && reading.o2Env > ALERT_CONFIG.o2EnvCritical) ||
+      (reading.mqVoltage != null && reading.mqVoltage >= MQ_NOTICE_CONFIG.thresholdVolts)) {
+    const { oxygenPrediction: prediction, mqDeviation } = await getEnvironmentNotices(reading.deviceId, db);
+    if (mqDeviation && mqDeviation.latestReceivedAt === reading.receivedAt.toISOString()) {
+      candidates.push({
+        type: 'MQ_ABOVE_BASELINE', severity: 'warning', value: mqDeviation.volts,
+        message: `MQ di atas baseline: ${mqDeviation.volts.toFixed(3)} V. Tegangan bertahan pada atau di atas ${mqDeviation.thresholdVolts.toFixed(2)} V selama minimal ${mqDeviation.durationSec} detik.`,
+      });
+    }
+    if (prediction && prediction.latestReceivedAt === reading.receivedAt.toISOString()) {
+      candidates.push({
+        type: 'O2_DECLINING', severity: 'warning', value: prediction.currentO2,
+        message: `Peringatan dini O2: ${prediction.currentO2.toFixed(2)}%, turun ${Math.abs(prediction.slopePerMinute).toFixed(2)} poin persentase/menit. Diperkirakan mencapai ${prediction.threshold}% dalam sekitar ${Math.max(5, Math.round(prediction.estimatedSecondsToThreshold / 5) * 5)} detik dari pembacaan terakhir jika tren berlanjut.`,
+      });
+    }
   }
 
   // 3. CO2 evaluation
@@ -114,6 +135,7 @@ export async function checkOfflineDevices() {
   // Find devices whose lastSeenAt is older than 60s
   const offlineDevices = await prisma.device.findMany({
     where: {
+      NOT: { deviceId: { startsWith: PROXIMITY_DEMO_PREFIX } },
       lastSeenAt: {
         lt: cutoff,
       },
